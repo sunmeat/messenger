@@ -55,7 +55,7 @@ export default function App() {
   return <main className="welcome">
     <button className="icon-button theme-floating" onClick={toggle} aria-label="Змінити тему"><Icon name={theme === 'dark' ? 'sun' : 'moon'}/></button>
     <section className="login-card">
-      <div className="brand-mark"><Icon name="send"/></div>
+      <div className="brand-mark"><img src="/favicon.svg?v=2" alt="" width="100%" height="100%" /></div>
       <span className="eyebrow">ОДНА ГРУПА · БЕЗ МЕЖ</span>
       <h1>Messenger<span>.</span></h1>
       <p className="intro">Спільний простір для розмов. Обери нікнейм і приєднуйся до чату.</p>
@@ -152,7 +152,7 @@ function Chat({session, theme, toggle, leave}: {session: Session; theme: string;
   const unreadCount = messages.filter(m => m.uid !== session.uid && !receipts[m.id]?.[session.uid]).length;
   return <main className="chat-shell">
     <header className="chat-header">
-      <div className="header-brand"><div className="small-mark"><Icon name="chat"/></div><div><span className="header-kicker">MESSENGER / 01</span><h1>Загальний чат</h1><div className="connection"><i className={connected ? 'online' : ''}/>{connected ? 'Підключено' : 'З’єднання відновлюється…'}</div></div></div>
+      <div className="header-brand"><div className="small-mark"><img src="/favicon.svg?v=2" alt="" width="100%" height="100%" /></div><div><span className="header-kicker">MESSENGER / 01</span><h1>Загальний чат</h1><div className="connection"><i className={connected ? 'online' : ''}/>{connected ? 'Підключено' : 'З’єднання відновлюється…'}</div></div></div>
       <div className="header-actions"><span className="me" title={session.nickname}><span>Ви</span> {session.nickname}</span><button className="icon-button" onClick={toggle} title="Змінити тему" aria-label="Змінити тему"><Icon name={theme === 'dark' ? 'sun' : 'moon'}/></button><button className="icon-button" onClick={leave} title="Змінити нікнейм" aria-label="Вийти з чату"><Icon name="exit"/></button></div>
     </header>
     <div className="chat-subheader"><span>Одна група для всіх</span><span>{messages.length} повідомлень{unreadCount > 0 ? ' · ' + unreadCount + ' непрочитаних' : ''}</span></div>
