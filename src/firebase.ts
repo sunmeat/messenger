@@ -1,6 +1,6 @@
 import { FirebaseError, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, linkWithPopup, signInAnonymously, signInWithCredential, signInWithPopup, signOut } from 'firebase/auth';
-import type { User } from 'firebase/auth';
+import { getAdditionalUserInfo, getAuth, GithubAuthProvider, GoogleAuthProvider, linkWithPopup, signInAnonymously, signInWithCredential, signInWithPopup, signOut } from 'firebase/auth';
+import type { UserCredential } from 'firebase/auth';
 import { get, getDatabase, ref, set } from 'firebase/database';
 import { isAvatar } from './avatar';
 
@@ -40,33 +40,43 @@ export async function join(nickname: string, avatar?: string | null) {
   return { uid: user.uid, nickname };
 }
 
-export async function joinGoogle(preferredNickname?: string, avatar?: string | null) {
-  await auth.authStateReady();
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  provider.addScope('email');
-  provider.addScope('profile');
+export type SocialProvider = 'google' | 'github';
 
-  let user: User;
+export async function joinSocial(method: SocialProvider, preferredNickname?: string, avatar?: string | null) {
+  await auth.authStateReady();
+  const provider = method === 'google' ? new GoogleAuthProvider() : new GithubAuthProvider();
+  if (method === 'google') {
+    provider.setCustomParameters({ prompt: 'select_account' });
+    provider.addScope('email');
+    provider.addScope('profile');
+  } else {
+    // Request email only; no repository or organization permissions.
+    provider.addScope('user:email');
+  }
+
+  let result: UserCredential;
   if (auth.currentUser?.isAnonymous) {
     // Upgrade an existing guest where possible, preserving their UID and messages.
     try {
-      user = (await linkWithPopup(auth.currentUser, provider)).user;
+      result = await linkWithPopup(auth.currentUser, provider);
     } catch (error) {
       if (!(error instanceof FirebaseError) || error.code !== 'auth/credential-already-in-use') throw error;
-      const credential = GoogleAuthProvider.credentialFromError(error);
+      const credential = method === 'google' ? GoogleAuthProvider.credentialFromError(error) : GithubAuthProvider.credentialFromError(error);
       if (!credential) throw error;
       // The selected Google identity already has its own UID.
-      user = (await signInWithCredential(auth, credential)).user;
+      result = await signInWithCredential(auth, credential);
     }
   } else {
-    user = (await signInWithPopup(auth, provider)).user;
+    result = await signInWithPopup(auth, provider);
   }
-  // Refresh identity claims after linking a guest to Google.
-  await user.getIdToken(true);
-  if (!user.email || !user.emailVerified) {
+  const user = result.user;
+  // Use the same verified email claim as the database rules.
+  const { claims } = await user.getIdTokenResult(true);
+  const email = claims.email_verified === true && typeof claims.email === 'string' ? claims.email : null;
+  if (method === 'google' && !email) {
     throw new Error('Google не надав підтверджену електронну пошту.');
   }
+  const username = getAdditionalUserInfo(result)?.username;
   const profileRef = ref(db, 'profiles/' + user.uid);
   const existing = (await get(profileRef)).val();
   const validName = (value: unknown): string | undefined => {
@@ -75,9 +85,9 @@ export async function joinGoogle(preferredNickname?: string, avatar?: string | n
     return name.length >= 2 ? name : undefined;
   };
   const nickname = validName(preferredNickname) || validName(existing?.nickname) ||
-    validName(user.displayName) || 'Учасник Google';
+    validName(user.displayName) || validName(username) || (method === 'google' ? 'Учасник Google' : 'Учасник GitHub');
   // Email is private profile data; never include it in messages or public avatar records.
-  await set(profileRef, { nickname, email: user.email });
+  await set(profileRef, email ? { nickname, email } : { nickname });
   const avatarRef = ref(db, 'avatars/' + user.uid);
   if (avatar !== undefined) {
     if (avatar !== null && !isAvatar(avatar)) throw new Error('Некоректне фото.');

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { onValue, orderByChild, push, query, ref, serverTimestamp, set } from 'firebase/database';
-import { configured, db, join, joinGoogle, loadMyAvatar } from './firebase';
+import { configured, db, join, joinSocial, loadMyAvatar } from './firebase';
+import type { SocialProvider } from './firebase';
 import { encodeAvatar, isAvatar } from './avatar';
 
 type Session = { uid: string; nickname: string };
@@ -29,6 +30,11 @@ function GoogleLogo() {
     <path fill="#EA4335" d="M24 11.89c3 0 5.69 1.03 7.8 3.05l5.85-5.85C34.12 5.81 29.51 4 24 4A20 20 0 0 0 5.75 15.01l6.82 5.3c1.61-4.83 6.11-8.42 11.43-8.42Z"/>
   </svg>;
 }
+function GithubLogo() {
+  return <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">
+    <path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.03-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1.01 1.73 2.65 1.23 3.29.94.1-.73.39-1.23.71-1.51-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.02-.12-.29-.5-1.43.11-2.98 0 0 .95-.3 3.09 1.15a10.76 10.76 0 0 1 5.63 0c2.15-1.45 3.09-1.15 3.09-1.15.61 1.55.23 2.69.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.32-2.63 5.27-5.14 5.55.4.35.76 1.03.76 2.08v3.11c0 .3.21.65.78.54A11.25 11.25 0 0 0 12 .75Z"/>
+  </svg>;
+}
 function Avatar({ name, photo, className = '' }: {name: string; photo?: string | null; className?: string}) {
   const initials = Array.from(name.trim()).slice(0, 2).join('').toLocaleUpperCase('uk-UA') || '?';
   const [failed, setFailed] = useState(false);
@@ -41,11 +47,11 @@ function stored(key: string) { try { return localStorage.getItem(key) || ''; } c
 function save(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* storage unavailable */ } }
 function explain(error: unknown) {
   const msg = error instanceof Error ? error.message : String(error);
-  if (/operation-not-allowed|admin-restricted-operation/i.test(msg)) return 'У Firebase Authentication потрібно увімкнути обраний спосіб входу (Google або Anonymous).';
+  if (/operation-not-allowed|admin-restricted-operation/i.test(msg)) return 'У Firebase Authentication потрібно увімкнути обраний спосіб входу (Google, GitHub або Anonymous).';
   if (/unauthorized-domain/i.test(msg)) return 'Цей домен не дозволено у Firebase Authentication. Додайте messenger61.vercel.app у Authorized domains.';
-  if (/popup-blocked/i.test(msg)) return 'Браузер заблокував вікно Google. Дозволь спливні вікна для цього сайту.';
-  if (/popup-closed-by-user|cancelled-popup-request/i.test(msg)) return 'Вхід через Google скасовано. Спробуй ще раз.';
-  if (/account-exists-with-different-credential/i.test(msg)) return 'Ця пошта вже пов’язана з іншим способом входу.';
+  if (/popup-blocked/i.test(msg)) return 'Браузер заблокував вікно авторизації. Дозволь спливні вікна для цього сайту.';
+  if (/popup-closed-by-user|cancelled-popup-request/i.test(msg)) return 'Вхід скасовано. Спробуй ще раз.';
+  if (/account-exists-with-different-credential/i.test(msg)) return 'Ця пошта вже пов’язана з іншим способом входу. Скористайся початковим способом авторизації.';
   if (/permission.denied/i.test(msg)) return 'Firebase відхилив доступ. Перевірте опубліковані правила Realtime Database.';
   if (/invalid-api-key|api-key-not-valid/i.test(msg)) return 'Перевірте VITE_FIREBASE_API_KEY.';
   if (/network|offline/i.test(msg)) return 'Немає з’єднання. Спробуйте ще раз.';
@@ -59,7 +65,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [nickname, setNickname] = useState(() => stored('messenger.nickname'));
   const [busy, setBusy] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
+  const [socialBusy, setSocialBusy] = useState<SocialProvider | null>(null);
   const nicknameEdited = useRef(false);
   const authPending = useRef(false);
   const [avatar, setAvatar] = useState<string | null>(null);
@@ -75,7 +81,7 @@ export default function App() {
     return () => { active = false; };
   }, [session]);
   async function choosePhoto(file?: File) {
-    if (!file || photoBusy || busy || googleBusy) return;
+    if (!file || photoBusy || busy || !!socialBusy) return;
     avatarChanged.current = true;
     setPhotoBusy(true); setPhotoError('');
     try { setAvatar(await encodeAvatar(file)); }
@@ -99,17 +105,17 @@ export default function App() {
     catch (e) { setError(explain(e)); }
     finally { authPending.current = false; setBusy(false); }
   }
-  async function enterGoogle() {
+  async function enterSocial(method: SocialProvider) {
     if (!configured || authPending.current || photoBusy) return;
-    authPending.current = true; setGoogleBusy(true); setError('');
+    authPending.current = true; setSocialBusy(method); setError('');
     try {
-      const next = await joinGoogle(nicknameEdited.current ? nickname : undefined, avatarChanged.current ? avatar : undefined);
+      const next = await joinSocial(method, nicknameEdited.current ? nickname : undefined, avatarChanged.current ? avatar : undefined);
       setAvatar(next.avatar); setNickname(next.nickname);
       nicknameEdited.current = false; avatarChanged.current = false;
       save('messenger.nickname', next.nickname);
       setSession({ uid: next.uid, nickname: next.nickname });
     } catch (e) { setError(explain(e)); }
-    finally { authPending.current = false; setGoogleBusy(false); }
+    finally { authPending.current = false; setSocialBusy(null); }
   }
   if (session) return <Chat session={session} initialAvatar={avatar} theme={theme} toggle={toggle} leave={() => setSession(null)}/>;
   return <main className="welcome">
@@ -118,32 +124,37 @@ export default function App() {
       <div className="brand-mark"><img src="/favicon.svg?v=2" alt="" width="100%" height="100%" /></div>
       <span className="eyebrow">ОДНА ГРУПА · БЕЗ МЕЖ</span>
       <h1>Messenger<span>.</span></h1>
-      <p className="intro">Спільний простір для розмов. Увійди через Google або обери нікнейм.</p>
-      <button type="button" className="google-signin" disabled={!configured || busy || googleBusy || photoBusy} onClick={() => void enterGoogle()}>
-        <GoogleLogo/><span>{googleBusy ? 'Вхід через Google…' : 'Увійти через Google'}</span>{googleBusy && <span className="google-spinner" aria-hidden="true"/>}
-      </button>
+      <p className="intro">Спільний простір для розмов. Увійди через Google, GitHub або обери нікнейм.</p>
+      <div className="social-signin-group">
+        <button type="button" className="google-signin" disabled={!configured || busy || !!socialBusy || photoBusy} onClick={() => void enterSocial('google')}>
+          <GoogleLogo/><span>{socialBusy === 'google' ? 'Вхід через Google…' : 'Увійти через Google'}</span>{socialBusy === 'google' && <span className="google-spinner" aria-hidden="true"/>}
+        </button>
+        <button type="button" className="google-signin github-signin" disabled={!configured || busy || !!socialBusy || photoBusy} onClick={() => void enterSocial('github')}>
+          <GithubLogo/><span>{socialBusy === 'github' ? 'Вхід через GitHub…' : 'Увійти через GitHub'}</span>{socialBusy === 'github' && <span className="google-spinner" aria-hidden="true"/>}
+        </button>
+      </div>
       <div className="auth-divider"><span>або продовжити як гість</span></div>
       <form onSubmit={enter}>
         <label htmlFor="nickname">Твій нікнейм</label>
-        <input id="nickname" autoComplete="nickname" placeholder="Наприклад, Alex" value={nickname} minLength={2} maxLength={32} onChange={e => { nicknameEdited.current = true; setNickname(e.target.value); }} disabled={busy || googleBusy} required/>
+        <input id="nickname" autoComplete="nickname" placeholder="Наприклад, Alex" value={nickname} minLength={2} maxLength={32} onChange={e => { nicknameEdited.current = true; setNickname(e.target.value); }} disabled={busy || !!socialBusy} required/>
         <div className="avatar-picker">
           <Avatar name={nickname || 'Фото'} photo={avatar} className="avatar-large"/>
           <div className="avatar-picker-info">
             <strong>Твій аватар <span>· необов’язково</span></strong>
             <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden aria-label="Обрати фото для аватара" onChange={e => void choosePhoto(e.currentTarget.files?.[0])}/>
             <div className="avatar-picker-actions">
-              <button type="button" className="avatar-action" disabled={busy || googleBusy || photoBusy} onClick={() => photoInput.current?.click()}>{photoBusy ? 'Обробка…' : avatar ? 'Змінити фото' : 'Обрати фото'}</button>
-              {avatar && <button type="button" className="avatar-remove" disabled={busy || googleBusy || photoBusy} onClick={removePhoto}>Видалити</button>}
+              <button type="button" className="avatar-action" disabled={busy || !!socialBusy || photoBusy} onClick={() => photoInput.current?.click()}>{photoBusy ? 'Обробка…' : avatar ? 'Змінити фото' : 'Обрати фото'}</button>
+              {avatar && <button type="button" className="avatar-remove" disabled={busy || !!socialBusy || photoBusy} onClick={removePhoto}>Видалити</button>}
             </div>
             <small>Фото бачитимуть усі учасники чату.</small>
           </div>
         </div>
         {photoError && <p className="alert" role="alert">{photoError}</p>}
-        <button className="primary" disabled={!configured || busy || googleBusy || photoBusy || nickname.trim().length < 2}>{busy ? 'Підключення…' : 'Увійти до чату'}<Icon name="send"/></button>
+        <button className="primary" disabled={!configured || busy || !!socialBusy || photoBusy || nickname.trim().length < 2}>{busy ? 'Підключення…' : 'Увійти до чату'}<Icon name="send"/></button>
       </form>
       {!configured && <p className="alert" role="alert">Потрібно налаштувати VITE_FIREBASE_API_KEY у середовищі проєкту.</p>}
       {error && <p className="alert" role="alert">{error}</p>}
-      <p className="note">Гостям не потрібна пошта. При вході через Google підтверджена адреса зберігається у приватному профілі, але не показується в чаті. Історія чату доступна всім учасникам.</p>
+      <p className="note">Гостям не потрібна пошта. При вході через Google або GitHub підтверджена адреса, якщо доступна, зберігається у приватному профілі, але не показується в чаті. Історія чату доступна всім учасникам.</p>
     </section>
     <footer>MESSENGER <span> / </span> REALTIME CHAT</footer>
   </main>;

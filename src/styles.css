@@ -37,3 +37,10 @@
 .welcome{padding-block:48px 72px}
 .login-card .intro{margin-bottom:24px}
 @media(max-width:600px){.welcome{padding-block:52px 68px}.auth-divider{margin:18px 0}}
+
+/* A matched pair of recognizable OAuth buttons. */
+.social-signin-group{display:grid;gap:10px}
+.github-signin{background:#24292f;color:#fff;border-color:#48515c;box-shadow:0 2px 8px #0003}
+.github-signin:hover:not(:disabled){background:#343b43;border-color:#687582;box-shadow:0 3px 12px #0003}
+.github-signin .google-spinner{border-color:#ffffff35;border-top-color:#fff}
+:root[data-theme=light] .github-signin{border-color:#24292f}
