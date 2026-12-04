@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { onValue, orderByChild, push, query, ref, serverTimestamp, set } from 'firebase/database';
-import { configured, db, join } from './firebase';
+import { configured, db, join, loadMyAvatar } from './firebase';
+import { encodeAvatar, isAvatar } from './avatar';
 
 type Session = { uid: string; nickname: string };
 type Message = { id: string; uid: string; nickname: string; text: string; createdAt: number };
@@ -19,6 +20,14 @@ const paths: Record<IconName, ReactNode> = {
 };
 function Icon({ name }: {name: IconName}) {
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+function Avatar({ name, photo, className = '' }: {name: string; photo?: string | null; className?: string}) {
+  const initials = Array.from(name.trim()).slice(0, 2).join('').toLocaleUpperCase('uk-UA') || '?';
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [photo]);
+  return <span className={'avatar ' + className} title={name}>
+    {isAvatar(photo) && !failed ? <img src={photo} alt="" onError={() => setFailed(true)}/> : <span aria-hidden="true">{initials}</span>}
+  </span>;
 }
 function stored(key: string) { try { return localStorage.getItem(key) || ''; } catch { return ''; } }
 function save(key: string, value: string) { try { localStorage.setItem(key, value); } catch { /* storage unavailable */ } }
@@ -38,6 +47,30 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [nickname, setNickname] = useState(() => stored('messenger.nickname'));
   const [busy, setBusy] = useState(false);
+  const [avatar, setAvatar] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const avatarChanged = useRef(false);
+  const photoInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let active = true;
+    void loadMyAvatar().then(value => {
+      if (active && !avatarChanged.current) setAvatar(value);
+    }).catch(() => { /* Older rules may not yet allow avatars. */ });
+    return () => { active = false; };
+  }, [session]);
+  async function choosePhoto(file?: File) {
+    if (!file || photoBusy || busy) return;
+    avatarChanged.current = true;
+    setPhotoBusy(true); setPhotoError('');
+    try { setAvatar(await encodeAvatar(file)); }
+    catch (e) { setPhotoError(e instanceof Error ? e.message : 'Не вдалося обробити фото.'); }
+    finally { setPhotoBusy(false); if (photoInput.current) photoInput.current.value = ''; }
+  }
+  function removePhoto() {
+    avatarChanged.current = true; setAvatar(null); setPhotoError('');
+    if (photoInput.current) photoInput.current.value = '';
+  }
   const [error, setError] = useState('');
   const [theme, setTheme] = useState(() => stored('messenger.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
   useEffect(() => { document.documentElement.dataset.theme = theme; save('messenger.theme', theme); }, [theme]);
@@ -45,13 +78,13 @@ export default function App() {
   async function enter(event: FormEvent) {
     event.preventDefault();
     const name = nickname.trim();
-    if (!configured || busy || name.length < 2 || name.length > 32) return;
+    if (!configured || busy || photoBusy || name.length < 2 || name.length > 32) return;
     setBusy(true); setError('');
-    try { const next = await join(name); save('messenger.nickname', name); setSession(next); }
+    try { const next = await join(name, avatarChanged.current ? avatar : undefined); avatarChanged.current = false; save('messenger.nickname', name); setSession(next); }
     catch (e) { setError(explain(e)); }
     finally { setBusy(false); }
   }
-  if (session) return <Chat session={session} theme={theme} toggle={toggle} leave={() => setSession(null)}/>;
+  if (session) return <Chat session={session} initialAvatar={avatar} theme={theme} toggle={toggle} leave={() => setSession(null)}/>;
   return <main className="welcome">
     <button className="icon-button theme-floating" onClick={toggle} aria-label="Змінити тему"><Icon name={theme === 'dark' ? 'sun' : 'moon'}/></button>
     <section className="login-card">
@@ -62,7 +95,20 @@ export default function App() {
       <form onSubmit={enter}>
         <label htmlFor="nickname">Твій нікнейм</label>
         <input id="nickname" autoComplete="nickname" placeholder="Наприклад, Alex" value={nickname} minLength={2} maxLength={32} onChange={e => setNickname(e.target.value)} required/>
-        <button className="primary" disabled={!configured || busy || nickname.trim().length < 2}>{busy ? 'Підключення…' : 'Увійти до чату'}<Icon name="send"/></button>
+        <div className="avatar-picker">
+          <Avatar name={nickname || 'Фото'} photo={avatar} className="avatar-large"/>
+          <div className="avatar-picker-info">
+            <strong>Твій аватар <span>· необов’язково</span></strong>
+            <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden aria-label="Обрати фото для аватара" onChange={e => void choosePhoto(e.currentTarget.files?.[0])}/>
+            <div className="avatar-picker-actions">
+              <button type="button" className="avatar-action" disabled={busy || photoBusy} onClick={() => photoInput.current?.click()}>{photoBusy ? 'Обробка…' : avatar ? 'Змінити фото' : 'Обрати фото'}</button>
+              {avatar && <button type="button" className="avatar-remove" disabled={busy || photoBusy} onClick={removePhoto}>Видалити</button>}
+            </div>
+            <small>Фото бачитимуть усі учасники чату.</small>
+          </div>
+        </div>
+        {photoError && <p className="alert" role="alert">{photoError}</p>}
+        <button className="primary" disabled={!configured || busy || photoBusy || nickname.trim().length < 2}>{busy ? 'Підключення…' : 'Увійти до чату'}<Icon name="send"/></button>
       </form>
       {!configured && <p className="alert" role="alert">Потрібно налаштувати VITE_FIREBASE_API_KEY у середовищі проєкту.</p>}
       {error && <p className="alert" role="alert">{error}</p>}
@@ -72,7 +118,8 @@ export default function App() {
   </main>;
 }
 
-function Chat({session, theme, toggle, leave}: {session: Session; theme: string; toggle: () => void; leave: () => void}) {
+function Chat({session, initialAvatar, theme, toggle, leave}: {session: Session; initialAvatar: string | null; theme: string; toggle: () => void; leave: () => void}) {
+  const [avatars, setAvatars] = useState<Record<string, string>>(() => initialAvatar ? {[session.uid]: initialAvatar} : {});
   const [messages, setMessages] = useState<Message[]>([]);
   const [receipts, setReceipts] = useState<Receipts>({});
   const [connected, setConnected] = useState(false);
@@ -97,11 +144,16 @@ function Chat({session, theme, toggle, leave}: {session: Session; theme: string;
       setMessages(items); setLoaded(true); setLoadError('');
     }, e => { setLoadError(explain(e)); setLoaded(true); });
     const stopReceipts = onValue(ref(db, 'receipts'), snap => { setReceipts(snap.val() || {}); setReceiptError(''); }, e => setReceiptError(explain(e)));
+    const stopAvatars = onValue(ref(db, 'avatars'), snap => {
+      const next: Record<string, string> = Object.create(null);
+      snap.forEach(child => { const value: unknown = child.val(); if (child.key && isAvatar(value)) next[child.key] = value; });
+      setAvatars(next);
+    }, e => console.warn('Аватари недоступні:', e));
     const stopConnection = onValue(ref(db, '.info/connected'), snap => setConnected(snap.val() === true));
     const activity = () => setActive(!document.hidden && document.hasFocus());
     window.addEventListener('focus', activity); window.addEventListener('blur', activity);
     document.addEventListener('visibilitychange', activity);
-    return () => { stopMessages(); stopReceipts(); stopConnection(); window.removeEventListener('focus', activity); window.removeEventListener('blur', activity); document.removeEventListener('visibilitychange', activity); };
+    return () => { stopMessages(); stopReceipts(); stopAvatars(); stopConnection(); window.removeEventListener('focus', activity); window.removeEventListener('blur', activity); document.removeEventListener('visibilitychange', activity); };
   }, []);
 
   useLayoutEffect(() => {
@@ -153,7 +205,7 @@ function Chat({session, theme, toggle, leave}: {session: Session; theme: string;
   return <main className="chat-shell">
     <header className="chat-header">
       <div className="header-brand"><div className="small-mark"><img src="/favicon.svg?v=2" alt="" width="100%" height="100%" /></div><div><span className="header-kicker">MESSENGER / 01</span><h1>Загальний чат</h1><div className="connection"><i className={connected ? 'online' : ''}/>{connected ? 'Підключено' : 'З’єднання відновлюється…'}</div></div></div>
-      <div className="header-actions"><span className="me" title={session.nickname}><span>Ви</span> {session.nickname}</span><button className="icon-button" onClick={toggle} title="Змінити тему" aria-label="Змінити тему"><Icon name={theme === 'dark' ? 'sun' : 'moon'}/></button><button className="icon-button" onClick={leave} title="Змінити нікнейм" aria-label="Вийти з чату"><Icon name="exit"/></button></div>
+      <div className="header-actions"><Avatar name={session.nickname} photo={avatars[session.uid]} className="avatar-header"/><span className="me" title={session.nickname}><span>Ви</span> {session.nickname}</span><button className="icon-button" onClick={toggle} title="Змінити тему" aria-label="Змінити тему"><Icon name={theme === 'dark' ? 'sun' : 'moon'}/></button><button className="icon-button" onClick={leave} title="Змінити нікнейм або аватар" aria-label="Вийти з чату"><Icon name="exit"/></button></div>
     </header>
     <div className="chat-subheader"><span>Одна група для всіх</span><span>{messages.length} повідомлень{unreadCount > 0 ? ' · ' + unreadCount + ' непрочитаних' : ''}</span></div>
     <section className="conversation">
@@ -169,6 +221,7 @@ function Chat({session, theme, toggle, leave}: {session: Session; theme: string;
           return <div key={m.id}>
             {newDay && <div className="date"><span>{dayFormat.format(m.createdAt)}</span></div>}
             <article className={'message-row ' + (own ? 'own' : '')} data-unread={!own && !read ? m.id : undefined}>
+              <Avatar name={m.nickname} photo={avatars[m.uid]} className="avatar-message"/>
               <div className="bubble"><div className="sender">{own ? 'Ви' : m.nickname}</div><div className="message-text">{m.text}</div>
                 <div className="metadata"><time dateTime={new Date(m.createdAt).toISOString()}>{timeFormat.format(m.createdAt)}</time><span className={'status ' + (read ? 'read' : '')} title={status} aria-label={status}>{own ? pending === m.id ? '…' : <Icon name={read ? 'double' : 'check'}/> : !read ? <i className="unread-dot"/> : <span className="sr-only">Прочитано</span>}</span></div>
               </div>
