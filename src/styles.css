@@ -25,3 +25,15 @@
 .bubble{min-width:min(96px,100%);max-width:min(76%,620px)}
 @media(max-width:600px){.avatar-message{width:30px;height:30px}.avatar-header{width:31px;height:31px}.avatar-large{width:60px;height:60px}.message-row{gap:6px}.bubble{max-width:calc(100% - 42px)}.avatar-picker{gap:10px}.avatar-picker-actions{gap:5px}.avatar-action,.avatar-remove{padding:6px 8px}.header-actions .avatar-header{margin-right:1px}}
 @media(max-width:350px){.header-actions .avatar-header{display:none}}
+
+/* Google sign-in follows the light/outlined Google button style, with the unmodified multicolor G. */
+.google-signin{position:relative;display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:44px;padding:10px 16px;background:#fff;color:#1f1f1f;border:1px solid #747775;border-radius:24px;font:500 14px/20px Roboto,Arial,sans-serif;letter-spacing:.15px;box-shadow:0 2px 8px #00000012}
+.google-signin svg{width:20px;height:20px;flex:none}
+.google-signin:hover:not(:disabled){background:#f2f6fc;box-shadow:0 3px 12px #00000022;border-color:#747775}
+.google-signin:focus-visible{outline:2px solid #4285f4;outline-offset:3px}
+.google-spinner{width:15px;height:15px;border-radius:50%;border:2px solid #d5e2f6;border-top-color:#4285f4;animation:spin 1s linear infinite;position:absolute;right:12px}
+.auth-divider{display:flex;align-items:center;gap:12px;margin:22px 0;color:var(--muted);font-size:11px;text-align:center}
+.auth-divider::before,.auth-divider::after{content:'';height:1px;background:var(--border);flex:1}
+.welcome{padding-block:48px 72px}
+.login-card .intro{margin-bottom:24px}
+@media(max-width:600px){.welcome{padding-block:52px 68px}.auth-divider{margin:18px 0}}

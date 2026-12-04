@@ -6,12 +6,15 @@
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid && newData.exists()",
-        ".validate": "newData.hasChildren(['nickname'])",
+        ".validate": "newData.hasChildren(['nickname']) && (auth.token.email_verified !== true || newData.child('email').val() === auth.token.email)",
         "nickname": {
           ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 32"
         },
         "$other": {
           ".validate": false
+        },
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 320 && auth.token.email_verified === true && newData.val() === auth.token.email"
         }
       }
     },
